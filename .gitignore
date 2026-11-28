@@ -1,0 +1,12 @@
+# Test output
+TestResults/
+testResults.xml
+coverage.xml
+*.log
+# Local backups from examples
+*-dacl-backup.txt
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

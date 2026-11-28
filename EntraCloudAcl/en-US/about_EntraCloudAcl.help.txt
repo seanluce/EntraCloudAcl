@@ -1,0 +1,44 @@
+TOPIC
+    about_EntraCloudAcl
+
+SHORT DESCRIPTION
+    Grants NTFS permissions to Microsoft Entra cloud-only users and groups by SID,
+    without Windows translating the SID to a name.
+
+LONG DESCRIPTION
+    Windows can't translate Entra cloud-only SIDs (S-1-12-1-...) to names, so File
+    Explorer, icacls /grant <name> and Set-Acl with an NTAccount fail for them.
+    EntraCloudAcl writes the SID directly into the item's DACL using
+    SetSecurityDescriptorSddlForm, and can add friendly names from Microsoft Graph.
+
+    Primary tested scenario: Azure NetApp Files SMB volumes with Microsoft Entra
+    Kerberos, from an Entra-joined Windows client.
+
+    EntraCloudAcl is a community module. It isn't affiliated with Microsoft's
+    Microsoft.Entra PowerShell module.
+
+CMDLETS
+    Get-EntraCloudAcl      Gets a DACL as an object (entries with SID, rights,
+                           inheritance, inherited flag). -ResolveNames adds names.
+    Set-EntraCloudAcl      Writes a complete DACL from Get-EntraCloudAcl or an SDDL
+                           string. Writes only the DACL, never the owner.
+    Add-EntraCloudAce      Adds one ACE for -Sid, -GroupName or -UserPrincipalName.
+    Remove-EntraCloudAce   Removes the explicit ACEs for a SID, group or user.
+    Resolve-EntraCloudSid  SID <-> Entra user/group lookup through Microsoft Graph
+                           (optional).
+
+    Every cmdlet that changes an ACL supports -WhatIf, -Confirm and -Verbose.
+
+EXAMPLES
+    Add-EntraCloudAce -Path '\\<server>\<share>\<folder>' -Sid '<group-SID>' -AccessRights FullControl
+    (Get-EntraCloudAcl -Path '\\<server>\<share>\<folder>' -ResolveNames).Access
+    Remove-EntraCloudAce -Path '\\<server>\<share>\<folder>' -Sid '<group-SID>'
+
+NOTES
+    Only the DACL is ever written. Keep an administrator Full Control entry on the
+    folder, and validate group access with a separate test user.
+    Graph lookups are optional: Connect-MgGraph, Connect-AzAccount, or az login.
+
+SEE ALSO
+    Get-Help Add-EntraCloudAce -Full
+    https://learn.microsoft.com/windows/win32/secauthz/ace-strings
