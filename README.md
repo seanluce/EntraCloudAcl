@@ -20,7 +20,7 @@ The method works on any SMB/NTFS path where the file server honors Entra cloud-o
 | `Remove-EntraCloudAce` | Removes the explicit ACEs for a SID, Entra group name or user UPN. |
 | `Resolve-EntraCloudSid` | Resolves a SID to its Entra user or group, or a group name or UPN to its SID, through Microsoft Graph. This is optional. |
 
-Every cmdlet that makes changes supports `-WhatIf`, `-Confirm` and `-Verbose`.
+Every cmdlet that makes changes supports `-WhatIf`, `-Confirm` and `-Verbose`. See [Usage](#usage) for examples and sample output.
 
 ## Requirements
 
@@ -45,6 +45,243 @@ Import-Module <path>\EntraCloudAcl\EntraCloudAcl.psd1
 ```
 
 If the files were downloaded, you may need `Unblock-File -Path <path>\EntraCloudAcl\*` first.
+
+## Before you start
+
+- **PowerShell 7 is recommended.** Windows PowerShell 5.1 is supported as of version 0.1.1.
+- **Connect to the share first** so Windows has an SMB session. For example, run `Get-ChildItem '\\anf-smb.contoso.com\share'` or open the path in File Explorer, then import the module.
+- **Microsoft Graph is optional.** You need it only for name lookups (`-ResolveNames`, `-GroupName`, `-UserPrincipalName`, and `Resolve-EntraCloudSid`). Sign in with one of the following, using an account that has `Group.Read.All` and `User.Read.All` (or `Directory.Read.All`):
+
+```powershell
+Connect-MgGraph -Scopes 'Group.Read.All', 'User.Read.All'   # preferred, if the Graph SDK is installed
+Connect-AzAccount                                            # Az PowerShell
+az login                                                     # Azure CLI
+```
+
+ACL changes that use `-Sid` work without Graph.
+
+The examples below use obvious placeholders (`contoso.com`, `\\anf-smb.contoso.com\share\folder`, `Finance-Editors`, `user@contoso.com`, and sample `S-1-12-1-…` SIDs). They show the shape of the output, not data from a real tenant. A script with the same placeholders is in [`examples/Examples.ps1`](examples/Examples.ps1).
+
+## Usage
+
+### Get-EntraCloudAcl
+
+Gets the item's DACL as an `EntraCloudAcl.Acl` object. The default view shows `Path`, `ItemType`, `AreAccessRulesProtected`, `Sddl` and `AccessToString`. The `Access` property holds the individual entries; `Sddl` is always the complete DACL, even if you filter `Access`.
+
+```powershell
+$folder = '\\anf-smb.contoso.com\share\folder'
+Get-EntraCloudAcl -Path $folder
+```
+
+Example output:
+
+```
+Path                    : \\anf-smb.contoso.com\share\folder
+ItemType                : Directory
+AreAccessRulesProtected : True
+Sddl                    : D:PAI(A;OICI;FA;;;S-1-12-1-1111111111-2222222222-3333333333-4444444444)
+AccessToString          : S-1-12-1-1111111111-2222222222-3333333333-4444444444 Allow FullControl
+                          (ThisFolderSubfoldersAndFiles)
+```
+
+Pipe `.Access` to `Format-Table` to list the entries. The default columns are `Sid`, `Type`, `AccessRights`, `AppliesTo` and `IsInherited`:
+
+```powershell
+(Get-EntraCloudAcl -Path $folder).Access | Format-Table Sid, Type, AccessRights, AppliesTo, IsInherited
+```
+
+Example output:
+
+```
+Sid                                                  Type  AccessRights AppliesTo                    IsInherited
+---                                                  ----  ------------ ---------                    -----------
+S-1-12-1-1111111111-2222222222-3333333333-4444444444 Allow FullControl  ThisFolderSubfoldersAndFiles       False
+```
+
+`-ResolveNames` adds `DisplayName`, `IdentityType` and `UserPrincipalName` to each entry, and `AccessToString` includes the name. This needs a Graph sign-in (see [Before you start](#before-you-start)). Without one, the cmdlet writes a single warning and still returns the ACL.
+
+```powershell
+Get-EntraCloudAcl -Path $folder -ResolveNames
+```
+
+Example output:
+
+```
+Path                    : \\anf-smb.contoso.com\share\folder
+ItemType                : Directory
+AreAccessRulesProtected : True
+Sddl                    : D:PAI(A;OICI;FA;;;S-1-12-1-1111111111-2222222222-3333333333-4444444444)(A;OICI;0x1200a9;;;S-1-12-1-5555555555-6666666666-7777777777-8888888888)
+AccessToString          : Finance-Editors (S-1-12-1-1111111111-2222222222-3333333333-4444444444) Allow FullControl
+                          (ThisFolderSubfoldersAndFiles)
+                          Alex Contoso (S-1-12-1-5555555555-6666666666-7777777777-8888888888) Allow ReadAndExecute
+                          (ThisFolderSubfoldersAndFiles)
+```
+
+```powershell
+(Get-EntraCloudAcl -Path $folder -ResolveNames).Access |
+    Format-Table DisplayName, IdentityType, Type, AccessRights, AppliesTo, IsInherited
+```
+
+Example output:
+
+```
+DisplayName     IdentityType Type  AccessRights   AppliesTo                    IsInherited
+-----------     ------------ ----  ------------   ---------                    -----------
+Finance-Editors Group        Allow FullControl    ThisFolderSubfoldersAndFiles       False
+Alex Contoso    User         Allow ReadAndExecute ThisFolderSubfoldersAndFiles       False
+```
+
+`-Verbose` prints the raw DACL and each Graph request. The provider name is `MgGraph`, `Az` or `AzCli`, depending on how you signed in. For a cloud SID the module tries the group filter first; a user SID continues on to the user filter.
+
+```powershell
+Get-EntraCloudAcl -Path $folder -ResolveNames -Verbose
+```
+
+Example output (verbose lines, then the same object as above):
+
+```
+VERBOSE: DACL of '\\anf-smb.contoso.com\share\folder': D:PAI(A;OICI;FA;;;S-1-12-1-1111111111-2222222222-3333333333-4444444444)(A;OICI;0x1200a9;;;S-1-12-1-5555555555-6666666666-7777777777-8888888888)
+VERBOSE: Graph (Az): GET v1.0/groups?$filter=securityIdentifier eq 'S-1-12-1-1111111111-2222222222-3333333333-4444444444'&$count=true&$select=id,displayName,securityIdentifier,onPremisesSyncEnabled,securityEnabled
+VERBOSE: Graph (Az): GET v1.0/groups?$filter=securityIdentifier eq 'S-1-12-1-5555555555-6666666666-7777777777-8888888888'&$count=true&$select=id,displayName,securityIdentifier,onPremisesSyncEnabled,securityEnabled
+VERBOSE: Graph (Az): GET v1.0/users?$filter=securityIdentifier eq 'S-1-12-1-5555555555-6666666666-7777777777-8888888888'&$count=true&$select=id,displayName,userPrincipalName,securityIdentifier,onPremisesSyncEnabled
+```
+
+`-Sid` filters only the `Access` list (and therefore `AccessToString`). `Sddl` is unchanged. `-ExplicitOnly` hides inherited entries in `Access` the same way.
+
+```powershell
+Get-EntraCloudAcl -Path $folder -ResolveNames -Sid 'S-1-12-1-5555555555-6666666666-7777777777-8888888888'
+```
+
+Example output:
+
+```
+Path                    : \\anf-smb.contoso.com\share\folder
+ItemType                : Directory
+AreAccessRulesProtected : True
+Sddl                    : D:PAI(A;OICI;FA;;;S-1-12-1-1111111111-2222222222-3333333333-4444444444)(A;OICI;0x1200a9;;;S-1-12-1-5555555555-6666666666-7777777777-8888888888)
+AccessToString          : Alex Contoso (S-1-12-1-5555555555-6666666666-7777777777-8888888888) Allow ReadAndExecute
+                          (ThisFolderSubfoldersAndFiles)
+```
+
+### Resolve-EntraCloudSid
+
+Looks up a SID, an Entra group display name, or a user UPN in Microsoft Graph (or, for well-known SIDs, locally in Windows). The default view is `Type`, `DisplayName`, `UserPrincipalName`, `Sid` and `Found`. Results are cached for the session; use `-Force` to query again. Not-found SIDs return an object with `Found = $false` rather than an error.
+
+```powershell
+Resolve-EntraCloudSid -Sid 'S-1-12-1-1111111111-2222222222-3333333333-4444444444'
+```
+
+Example output:
+
+```
+Type              : Group
+DisplayName       : Finance-Editors
+UserPrincipalName :
+Sid               : S-1-12-1-1111111111-2222222222-3333333333-4444444444
+Found             : True
+```
+
+```powershell
+Resolve-EntraCloudSid -GroupName 'Finance-Editors'
+Resolve-EntraCloudSid -UserPrincipalName 'user@contoso.com'
+```
+
+Example output (`-UserPrincipalName`):
+
+```
+Type              : User
+DisplayName       : Alex Contoso
+UserPrincipalName : user@contoso.com
+Sid               : S-1-12-1-5555555555-6666666666-7777777777-8888888888
+Found             : True
+```
+
+You can also pipe entries from `Get-EntraCloudAcl`:
+
+```powershell
+(Get-EntraCloudAcl -Path $folder).Access | Where-Object IsEntraCloudSid | Resolve-EntraCloudSid
+```
+
+### Add-EntraCloudAce
+
+Adds one access control entry. Identify the principal with `-Sid` (no Graph needed), or with `-GroupName` / `-UserPrincipalName` (Graph required). `-AccessRights` accepts names such as `FullControl`, `Modify` and `ReadAndExecute`; `-AppliesTo` defaults to `ThisFolderSubfoldersAndFiles` (the same as icacls `(OI)(CI)`). See [Rights and inheritance](#rights-and-inheritance) for the full lists.
+
+The cmdlet writes nothing if an explicit ACE with the same SID, type and inheritance already grants those rights. Use `-Replace` to overwrite that SID's explicit ACEs of the same type (for example, to downgrade FullControl to Modify). Add `-PassThru` to output the resulting ACE objects.
+
+Always start with `-WhatIf`:
+
+```powershell
+Add-EntraCloudAce -Path $folder -Sid 'S-1-12-1-1111111111-2222222222-3333333333-4444444444' -AccessRights FullControl -WhatIf
+```
+
+Example output:
+
+```
+What if: Performing the operation "Add Allow 'FullControl' (ThisFolderSubfoldersAndFiles) for S-1-12-1-1111111111-2222222222-3333333333-4444444444" on target "\\anf-smb.contoso.com\share\folder".
+```
+
+```powershell
+Add-EntraCloudAce -Path $folder -Sid 'S-1-12-1-1111111111-2222222222-3333333333-4444444444' -AccessRights FullControl
+Add-EntraCloudAce -Path $folder -GroupName 'Finance-Editors' -AccessRights Modify -WhatIf
+Add-EntraCloudAce -Path $folder -UserPrincipalName 'user@contoso.com' -AccessRights ReadAndExecute -AppliesTo ThisFolderSubfoldersAndFiles
+```
+
+Example output (`-GroupName` with `-WhatIf`; the label includes the name after Graph resolves it):
+
+```
+What if: Performing the operation "Add Allow 'Modify' (ThisFolderSubfoldersAndFiles) for Finance-Editors (S-1-12-1-1111111111-2222222222-3333333333-4444444444)" on target "\\anf-smb.contoso.com\share\folder".
+```
+
+`-Verbose` shows the identity, the current and new DACL, and a verification line after a successful write:
+
+```
+VERBOSE: Identity S-1-12-1-1111111111-2222222222-3333333333-4444444444; Allow FullControl (mask 0x001F01FF); InheritanceFlags=ContainerInherit, ObjectInherit; PropagationFlags=None
+VERBOSE: Current DACL: D:PAI(A;OICI;FA;;;BA)
+VERBOSE: New DACL: D:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;S-1-12-1-1111111111-2222222222-3333333333-4444444444)
+VERBOSE: Verified: (A;OICI;FA;;;S-1-12-1-1111111111-2222222222-3333333333-4444444444)
+```
+
+### Set-EntraCloudAcl
+
+Replaces the item's DACL from a `Get-EntraCloudAcl` object or an SDDL string. It writes only the DACL, never the owner. Inherited entries in the input are ignored by Windows and recalculated from the parent. The protection flag in the SDDL (`D:P…`) is applied as given, so this can turn inheritance from the parent on or off; the `-WhatIf` message says so when that would happen. ConfirmImpact is High, so PowerShell prompts unless you also pass `-Confirm:$false` (or `-WhatIf`).
+
+```powershell
+Get-EntraCloudAcl -Path '\\anf-smb.contoso.com\share\template' |
+    Set-EntraCloudAcl -Path '\\anf-smb.contoso.com\share\folder' -WhatIf
+```
+
+Example output:
+
+```
+What if: Performing the operation "Replace the DACL with 2 explicit entries" on target "\\anf-smb.contoso.com\share\folder".
+```
+
+If the source DACL is protected and the target currently inherits from its parent, the action text becomes `Replace the DACL with 2 explicit entries and DISABLE inheritance from the parent`.
+
+To save and restore a DACL:
+
+```powershell
+(Get-EntraCloudAcl -Path $folder).Sddl | Set-Content -Path .\folder-dacl-backup.txt
+Set-EntraCloudAcl -Path $folder -Sddl (Get-Content -Path .\folder-dacl-backup.txt -Raw).Trim() -WhatIf
+```
+
+Add `-PassThru` to return the resulting `EntraCloudAcl.Acl`. For a single entry, prefer `Add-EntraCloudAce` or `Remove-EntraCloudAce`.
+
+### Remove-EntraCloudAce
+
+Removes the explicit (non-inherited) ACEs for a SID, group name or UPN. Inherited entries come from a parent folder and are left in place, with a warning. `-Type` can be `All` (the default), `Allow` or `Deny`. There is no output unless you use `-Verbose` or a warning is written.
+
+```powershell
+Remove-EntraCloudAce -Path $folder -Sid 'S-1-12-1-5555555555-6666666666-7777777777-8888888888' -WhatIf
+Remove-EntraCloudAce -Path $folder -GroupName 'Finance-Editors' -Type Allow -WhatIf
+Remove-EntraCloudAce -Path $folder -UserPrincipalName 'user@contoso.com'
+```
+
+Example output:
+
+```
+What if: Performing the operation "Remove 1 explicit ACE(s) for S-1-12-1-5555555555-6666666666-7777777777-8888888888" on target "\\anf-smb.contoso.com\share\folder".
+```
 
 ## Quick start: Azure NetApp Files
 
