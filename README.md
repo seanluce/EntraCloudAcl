@@ -27,7 +27,7 @@ Every cmdlet that makes changes supports `-WhatIf`, `-Confirm` and `-Verbose`. S
 - Windows, with Windows PowerShell 5.1 or PowerShell 7.2 or later. The cmdlets use Windows ACL APIs.
 - The signed-in account needs **Change permissions** (WRITE_DAC) or Full Control on the target item.
 - For Azure NetApp Files: an SMB volume configured for Entra Kerberos, with cloud-only group SIDs included in the Kerberos service ticket (the `kerberosTicket` optional claim with `cloud_only_group_sids`). Follow the ANF Entra Kerberos documentation.
-- **Optional**, only for name lookups: a Microsoft Graph connection through the Microsoft Graph PowerShell SDK, Az PowerShell or the Azure CLI. See [Name resolution](#name-resolution-optional).
+- **Az PowerShell modules** (`Az.Accounts`), for name lookups (`-ResolveNames`, `-GroupName`, `-UserPrincipalName`, `Resolve-EntraCloudSid`). This is the tested path. Install with `Install-Module Az -Scope CurrentUser` (or just `Install-Module Az.Accounts`), then sign in with `Connect-AzAccount`. The Microsoft Graph PowerShell SDK (`Connect-MgGraph`) and the Azure CLI (`az login`) also work as alternatives. ACL changes that use `-Sid` don't need any of these. See [Name resolution](#name-resolution-optional).
 
 ## Install
 
@@ -50,13 +50,14 @@ If the files were downloaded, you may need `Unblock-File -Path <path>\EntraCloud
 
 - **PowerShell 7 is recommended.** Windows PowerShell 5.1 is supported as of version 0.1.1.
 - **Connect to the share first** so Windows has an SMB session. For example, run `Get-ChildItem '\\anf-smb.contoso.com\share'` or open the path in File Explorer, then import the module.
-- **Microsoft Graph is optional.** You need it only for name lookups (`-ResolveNames`, `-GroupName`, `-UserPrincipalName`, and `Resolve-EntraCloudSid`). Sign in with one of the following, using an account that has `Group.Read.All` and `User.Read.All` (or `Directory.Read.All`):
+- **Install the Az PowerShell modules and sign in** for name lookups (`-ResolveNames`, `-GroupName`, `-UserPrincipalName`, and `Resolve-EntraCloudSid`). The account needs to be able to read users and groups in Microsoft Graph (`User.Read.All` and `Group.Read.All`, or `Directory.Read.All`):
 
 ```powershell
-Connect-MgGraph -Scopes 'Group.Read.All', 'User.Read.All'   # preferred, if the Graph SDK is installed
-Connect-AzAccount                                            # Az PowerShell
-az login                                                     # Azure CLI
+Install-Module Az.Accounts -Scope CurrentUser   # once
+Connect-AzAccount
 ```
+
+Alternatives that also work: `Connect-MgGraph -Scopes 'Group.Read.All', 'User.Read.All'` (Microsoft Graph PowerShell SDK) or `az login` (Azure CLI).
 
 ACL changes that use `-Sid` work without Graph.
 
