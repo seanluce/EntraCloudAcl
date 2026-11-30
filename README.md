@@ -24,10 +24,37 @@ Every cmdlet that makes changes supports `-WhatIf`, `-Confirm` and `-Verbose`. S
 
 ## Requirements
 
-- Windows, with Windows PowerShell 5.1 or PowerShell 7.2 or later. The cmdlets use Windows ACL APIs.
-- The signed-in account needs **Change permissions** (WRITE_DAC) or Full Control on the target item.
-- For Azure NetApp Files: an SMB volume configured for Entra Kerberos, with cloud-only group SIDs included in the Kerberos service ticket (the `kerberosTicket` optional claim with `cloud_only_group_sids`). Follow the ANF Entra Kerberos documentation.
-- **Az PowerShell modules** (`Az.Accounts`), for name lookups (`-ResolveNames`, `-GroupName`, `-UserPrincipalName`, `Resolve-EntraCloudSid`). This is the tested path. Install with `Install-Module Az -Scope CurrentUser` (or just `Install-Module Az.Accounts`), then sign in with `Connect-AzAccount`. The Microsoft Graph PowerShell SDK (`Connect-MgGraph`) and the Azure CLI (`az login`) also work as alternatives. ACL changes that use `-Sid` don't need any of these. See [Name resolution](#name-resolution-optional).
+This is the complete list. Items marked **name lookups only** aren't needed if you always pass `-Sid`.
+
+**Client and PowerShell**
+
+- **Windows.** The cmdlets use Windows ACL APIs and refuse to run on Linux or macOS. Tested end to end on Windows 11.
+- **PowerShell 7.2 or later (recommended),** or Windows PowerShell 5.1 (supported as of 0.1.1).
+- **Script execution allowed** for the module, for example `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`. If you downloaded the files, run `Unblock-File` on them (see [Install](#install)).
+
+**Access to the share**
+
+- Run the cmdlets **as an account that has Change permissions (WRITE_DAC) or Full Control** on the target file or folder.
+- Reach the share by the **SMB server FQDN** (for example `\\anf-smb.contoso.com\share`), not by IP address, so Windows requests a Kerberos ticket for it.
+
+**Azure NetApp Files with Microsoft Entra Kerberos** (configured by an administrator; see the [ANF Entra Kerberos guide](https://learn.microsoft.com/azure/azure-netapp-files/configure-entra-kerberos-authentication-for-hybrid-cloud-identities))
+
+- An SMB volume created with a Microsoft Entra ID connection on the NetApp account. While the feature is in preview, the subscription must have the `ANFEntraID` feature registered (`Register-AzProviderFeature -ProviderNamespace Microsoft.NetApp -FeatureName ANFEntraID`).
+- Admin consent granted for the Entra application that ANF created for the volume.
+- An **Entra-joined Windows client**, signed in interactively with the Entra account (`AzureAD\user@contoso.com`), configured as the guide describes:
+  - Group Policy **Allow retrieving the cloud kerberos ticket during the logon** enabled.
+  - **Define host name-to-Kerberos realm mappings** with `KERBEROS.MICROSOFTONLINE.COM` mapped to the SMB server FQDN.
+  - **Network security: Allow PKU2U authentication requests to this computer to use online identities** enabled.
+  - The SMB server FQDN resolving to the volume's IP address (DNS or a hosts-file entry).
+- For **group** entries to take effect: the volume's application must have the `kerberosTicket` optional claim with `cloud_only_group_sids` (see [Configure optional group SID claims](https://learn.microsoft.com/entra/identity/authentication/configure-optional-group-claims-kerberos)). With `groupMembershipClaims` set to `ApplicationGroup`, assign the groups to the enterprise application, and make users direct members. User entries don't need this.
+
+**Name lookups only** (`-ResolveNames`, `-GroupName`, `-UserPrincipalName`, `Resolve-EntraCloudSid`)
+
+- **Az PowerShell: `Az.Accounts` 2.5.4 or later.** This is the tested path. `Get-AzAccessToken -ResourceTypeName MSGraph` was added in 2.5.4; current versions return the token as a `SecureString`, which the module handles.
+- **Sign in with `Connect-AzAccount` before running the cmdlets,** to the tenant that owns the users and groups (`-TenantId` if your account has access to several tenants).
+- **Read access to users and groups in Microsoft Graph.** The Az PowerShell token is a delegated token for the signed-in user, so lookups can read only what that user can read in the directory. See [Name resolution](#name-resolution-optional) for details.
+- **Network access** from the client to `login.microsoftonline.com` (sign-in) and `graph.microsoft.com` (lookups).
+- Alternatives to Az PowerShell, if you prefer: the Microsoft Graph PowerShell SDK (`Connect-MgGraph -Scopes 'Group.Read.All','User.Read.All'`) or the Azure CLI (`az login`). These haven't been tested end to end.
 
 ## Install
 
@@ -44,22 +71,26 @@ Or import it straight from where you saved it:
 Import-Module <path>\EntraCloudAcl\EntraCloudAcl.psd1
 ```
 
-If the files were downloaded, you may need `Unblock-File -Path <path>\EntraCloudAcl\*` first.
+If the files were downloaded, you may need `Unblock-File -Path <path>\EntraCloudAcl\*` first. The PowerShell execution policy must allow the module to run (for example `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`).
+
+For name lookups, also install `Az.Accounts` and sign in; see [Before you start](#before-you-start).
 
 ## Before you start
 
-- **PowerShell 7 is recommended.** Windows PowerShell 5.1 is supported as of version 0.1.1.
-- **Connect to the share first** so Windows has an SMB session. For example, run `Get-ChildItem '\\anf-smb.contoso.com\share'` or open the path in File Explorer, then import the module.
-- **Install the Az PowerShell modules and sign in** for name lookups (`-ResolveNames`, `-GroupName`, `-UserPrincipalName`, and `Resolve-EntraCloudSid`). The account needs to be able to read users and groups in Microsoft Graph (`User.Read.All` and `Group.Read.All`, or `Directory.Read.All`):
+Checklist for each session, after the [Requirements](#requirements) are in place:
+
+1. **Open PowerShell 7** (`pwsh`), or Windows PowerShell 5.1, on the Entra-joined client, signed in as the account that will change the ACLs.
+2. **Connect to the share by its FQDN first** so Windows has an SMB session and a Kerberos ticket. For example, run `Get-ChildItem '\\anf-smb.contoso.com\share'` or open the path in File Explorer.
+3. **For name lookups, sign in with Az PowerShell:**
 
 ```powershell
-Install-Module Az.Accounts -Scope CurrentUser   # once
-Connect-AzAccount
+Install-Module Az.Accounts -MinimumVersion 2.5.4 -Scope CurrentUser   # once
+Connect-AzAccount -TenantId '<tenant-id>'                            # each session; -TenantId is optional with one tenant
 ```
 
-Alternatives that also work: `Connect-MgGraph -Scopes 'Group.Read.All', 'User.Read.All'` (Microsoft Graph PowerShell SDK) or `az login` (Azure CLI).
+4. **Import the module:** `Import-Module EntraCloudAcl`.
 
-ACL changes that use `-Sid` work without Graph.
+If a `Connect-MgGraph` session is already open in the same PowerShell window, the module uses it before Az PowerShell (see [Name resolution](#name-resolution-optional)). ACL changes that use `-Sid` work without any Graph sign-in.
 
 The examples below use obvious placeholders (`contoso.com`, `\\anf-smb.contoso.com\share\folder`, `Finance-Editors`, `user@contoso.com`, and sample `S-1-12-1-…` SIDs). They show the shape of the output, not data from a real tenant. A script with the same placeholders is in [`examples/Examples.ps1`](examples/Examples.ps1).
 
@@ -301,7 +332,7 @@ Add-EntraCloudAce -Path $folder -Sid '<group-SID>' -AccessRights FullControl
 (Get-EntraCloudAcl -Path $folder).Access | Format-Table Sid, Type, AccessRights, AppliesTo, IsInherited
 ```
 
-To find the group SID (Graph `securityIdentifier`): `az ad group show --group "<group-name>" --query securityIdentifier -o tsv`. If you're connected to Graph, you can also pass `-GroupName '<group-name>'` instead of `-Sid`.
+To find the group SID (Graph `securityIdentifier`), sign in with `Connect-AzAccount` and run `Resolve-EntraCloudSid -GroupName '<group-name>'`, or pass `-GroupName '<group-name>'` directly instead of `-Sid`. With the Azure CLI: `az ad group show --group "<group-name>" --query securityIdentifier -o tsv`.
 
 Then **validate with a second, cloud-only test user** who is a member of the group and has no individual entry on the folder. That user signs in on an Entra-joined client, runs `klist purge`, and lists the folder and creates a file. Keep your administrator entry in place while you test. Don't test by removing your own access, and try the procedure on a non-production folder first.
 
@@ -424,9 +455,11 @@ Name lookups never block ACL changes. Without a Graph connection, `-Sid` works a
 2. Az PowerShell (`Connect-AzAccount`), using `Get-AzAccessToken -ResourceTypeName MSGraph`.
 3. The Azure CLI (`az login`), using `az account get-access-token --resource-type ms-graph`.
 
-No Graph or Az module is required to install or use the ACL cmdlets.
+No Graph or Az module is required to install or use the ACL cmdlets. For name lookups, Az PowerShell (`Az.Accounts` 2.5.4 or later, then `Connect-AzAccount`) is the tested path; the other two are alternatives. A `Connect-MgGraph` session wins if one is open, because it is checked first.
 
-**Permissions (delegated):**
+**What the Az PowerShell token can read.** `Get-AzAccessToken` doesn't let you choose Graph scopes. The token is delegated: it can do only what the signed-in user can do, within the permissions Microsoft has authorized for the Azure PowerShell application. By default, [member users](https://learn.microsoft.com/entra/fundamentals/users-default-permissions) can enumerate users and groups and read all public user properties and all group properties, unless an administrator has restricted those defaults. Guest users generally can't enumerate the directory. If lookups return 403, or `securityIdentifier` comes back empty, sign in with an account that has directory read access, or use `Connect-MgGraph` with the scopes below (`User.Read.All` is required to read `securityIdentifier` when you request scopes yourself).
+
+**Permissions (delegated), when you choose the scopes yourself** (`Connect-MgGraph`):
 
 | Lookup | Least-privileged permission |
 |---|---|
@@ -456,7 +489,10 @@ Results, including "not found", are cached for the PowerShell session. Use `Reso
 | Warning: "no explicit … ACE was found when re-reading" | The server didn't keep the entry. Check that the share is configured for Entra Kerberos, and review the result with `Get-EntraCloudAcl`. |
 | Entry is present, but the user is still denied | Check the Entra configuration: the `kerberosTicket` optional claim with `cloud_only_group_sids`, `groupMembershipClaims`, group assignment to the enterprise app for `ApplicationGroup`, and direct membership. Confirm the SID matches the group's `securityIdentifier`. Then have the user sign out and back in and run `klist purge`. |
 | `-GroupName` matches several groups | Pass `-Sid` with the SID from the error message. |
-| "No Microsoft Graph connection found" | Run `Connect-MgGraph -Scopes 'Group.Read.All','User.Read.All'`, `Connect-AzAccount` or `az login`, or use `-Sid`. |
+| "No Microsoft Graph connection found" | Run `Connect-AzAccount` (install `Az.Accounts` first if needed), or `Connect-MgGraph -Scopes 'Group.Read.All','User.Read.All'` or `az login`. Or use `-Sid`. |
+| `-Verbose` shows "Az PowerShell is signed in but could not get a Microsoft Graph token" | Update Az PowerShell: `Update-Module Az.Accounts` (2.5.4 or later is needed for `-ResourceTypeName MSGraph`). Check `Get-AzContext` shows the right tenant; if not, run `Connect-AzAccount -TenantId '<tenant-id>'`. |
+| Names don't resolve, or lookups return 403 | The signed-in account can't read users or groups in the tenant. See [Name resolution](#name-resolution-optional). |
+| Access to the share fails, or Windows prompts for credentials | Use the SMB server FQDN, not an IP address. Check the Entra-joined client settings in [Requirements](#requirements), sign out and back in, and run `klist purge`. |
 | File Explorer shows the group as a raw SID with a question mark | This is expected for cloud-only SIDs. Make further changes with these cmdlets rather than the Security dialog. |
 
 ## Tested on
