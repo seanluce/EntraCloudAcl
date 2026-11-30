@@ -8,7 +8,7 @@ Windows can't translate Entra cloud-only SIDs (`S-1-12-1-…`) to names. So File
 
 The method works on any SMB/NTFS path where the file server honors Entra cloud-only SIDs. The primary, tested scenario is **Azure NetApp Files SMB volumes with Microsoft Entra Kerberos**, used from an Entra-joined Windows 11 client.
 
-> **Status: preview (0.1.0).** The ACL logic was unit-tested against the Windows implementation of .NET's security classes. It has **not yet been tested end to end on a Windows client against an Azure NetApp Files volume**. See [Tested on](#tested-on).
+> **Status: preview (0.1.1).** The ACL logic was unit-tested against the Windows implementation of .NET's security classes. It has **not yet been tested end to end on a Windows client against an Azure NetApp Files volume**. See [Tested on](#tested-on).
 
 ## Cmdlets
 
@@ -202,7 +202,7 @@ Connect-MgGraph -Scopes 'Group.Read.All', 'User.Read.All'
 
 **How SIDs are looked up:**
 
-- **Users:** `GET /users?$filter=securityIdentifier eq '<SID>'`. Filtering users on this property is documented.
+- **Users:** `GET /users?$filter=securityIdentifier eq '<SID>'`. Filtering users on this property is documented. If Graph rejects the filter (HTTP 400), the module uses the same object-ID fallback as for groups, and **uses the result only if the returned `securityIdentifier` matches exactly**.
 - **Groups:** `GET /groups?$filter=securityIdentifier eq '<SID>'`, sent with `ConsistencyLevel: eventual` and `$count=true`. Microsoft's docs don't list `securityIdentifier` as filterable on groups. If Graph rejects the filter, the module falls back for display purposes only. It derives the object ID that an Entra cloud SID encodes, reads `/groups/{id}`, and **uses the result only if the returned `securityIdentifier` matches exactly**. You never need to convert IDs yourself.
 - **Hybrid (synced) SIDs** (`S-1-5-21-…`): looked up through `onPremisesSecurityIdentifier`, which supports filtering.
 - **Well-known SIDs:** translated locally by Windows.
@@ -223,7 +223,7 @@ Results, including "not found", are cached for the PowerShell session. Use `Reso
 
 ## Tested on
 
-- **Unit tests (Pester 5, 50 tests):** the ACL logic, cmdlet behavior with mocked file I/O, and Graph lookups with mocked responses. They ran in PowerShell 7.4.6 using the Windows implementation of `System.Security.AccessControl`, under a Windows-compatibility layer on Linux. The platform-neutral subset also passes on PowerShell 7.4 for Linux.
+- **Unit tests (Pester 5, 51 tests):** the ACL logic, cmdlet behavior with mocked file I/O, and Graph lookups with mocked responses. They ran in PowerShell 7.4.6 using the Windows implementation of `System.Security.AccessControl`, under a Windows-compatibility layer on Linux. The platform-neutral subset also passes on PowerShell 7.4 for Linux.
 - **PSScriptAnalyzer:** no findings in the module.
 - **Not yet tested:** Windows PowerShell 5.1, a real Windows client, Azure NetApp Files end to end, and live Microsoft Graph calls. Validate in your environment before production use.
 
@@ -237,6 +237,17 @@ Results, including "not found", are cached for the PowerShell session. Use `Reso
 - [ObjectSecurity.SetSecurityDescriptorSddlForm](https://learn.microsoft.com/dotnet/api/system.security.accesscontrol.objectsecurity.setsecuritydescriptorsddlform)
 - [CommonSecurityDescriptor](https://learn.microsoft.com/dotnet/api/system.security.accesscontrol.commonsecuritydescriptor)
 - [Microsoft Graph: user resource (`securityIdentifier`)](https://learn.microsoft.com/graph/api/resources/user) · [group resource](https://learn.microsoft.com/graph/api/resources/group) · [Advanced query capabilities](https://learn.microsoft.com/graph/aad-advanced-queries)
+
+## Changelog
+
+### 0.1.1
+
+- Windows PowerShell 5.1: compare ACE flags as integers so `Get-EntraCloudAcl` no longer throws "Specified cast is not valid".
+- `-ResolveNames`: if Graph returns 400 for `users?$filter=securityIdentifier`, fall back to the object-ID lookup (the same approach already used for groups).
+
+### 0.1.0
+
+- Initial preview release.
 
 ## License
 

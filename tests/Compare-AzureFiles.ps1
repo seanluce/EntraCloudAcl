@@ -102,16 +102,17 @@ function ConvertTo-NormalizedDacl {
     if ($null -eq $sd.DiscretionaryAcl) { $result.Aces = $null; return [pscustomobject]$result }
     $i = 0
     $result.Aces = @(foreach ($ace in $sd.DiscretionaryAcl) {
-        $f = $ace.AceFlags
+        # AceFlags is a byte enum; compare as ints for Windows PowerShell 5.1.
+        $f = [int]$ace.AceFlags
         $flags = @()
-        if ($f -band [System.Security.AccessControl.AceFlags]::ObjectInherit)      { $flags += 'OI' }
-        if ($f -band [System.Security.AccessControl.AceFlags]::ContainerInherit)   { $flags += 'CI' }
-        if ($f -band [System.Security.AccessControl.AceFlags]::InheritOnly)        { $flags += 'IO' }
-        if ($f -band [System.Security.AccessControl.AceFlags]::NoPropagateInherit) { $flags += 'NP' }
+        if ($f -band [int][System.Security.AccessControl.AceFlags]::ObjectInherit)      { $flags += 'OI' }
+        if ($f -band [int][System.Security.AccessControl.AceFlags]::ContainerInherit)   { $flags += 'CI' }
+        if ($f -band [int][System.Security.AccessControl.AceFlags]::InheritOnly)        { $flags += 'IO' }
+        if ($f -band [int][System.Security.AccessControl.AceFlags]::NoPropagateInherit) { $flags += 'NP' }
         $sid = $null; $mask = 0
         if ($ace -is [System.Security.AccessControl.KnownAce]) { $sid = $ace.SecurityIdentifier.Value; $mask = $ace.AccessMask }
         $type = switch ($ace.AceType) { 'AccessAllowed' { 'Allow' } 'AccessDenied' { 'Deny' } default { [string]$ace.AceType } }
-        $kind = if ($f -band [System.Security.AccessControl.AceFlags]::Inherited) { 'Inherited' } else { 'Explicit' }
+        $kind = if ($f -band [int][System.Security.AccessControl.AceFlags]::Inherited) { 'Inherited' } else { 'Explicit' }
         $flagText = if ($flags) { $flags -join '' } else { '-' }
         [pscustomobject]@{
             Index = $i++; Kind = $kind; Type = $type; Flags = $flagText

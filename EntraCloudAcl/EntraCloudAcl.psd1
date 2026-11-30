@@ -12,7 +12,7 @@
 RootModule = 'EntraCloudAcl.psm1'
 
 # Version number of this module.
-ModuleVersion = '0.1.0'
+ModuleVersion = '0.1.1'
 
 # Supported PSEditions
 CompatiblePSEditions = 'Desktop', 'Core'
@@ -108,7 +108,9 @@ PrivateData = @{
         # IconUri = ''
 
         # ReleaseNotes of this module
-        # ReleaseNotes = ''
+        ReleaseNotes = @'
+0.1.1: Fix Windows PowerShell 5.1 "Specified cast is not valid" on AceFlags, and fall back when Graph returns 400 for users?$filter=securityIdentifier.
+'@
 
         # Prerelease string of this module
         # Prerelease = ''

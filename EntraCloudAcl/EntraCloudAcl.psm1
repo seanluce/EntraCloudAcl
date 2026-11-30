@@ -22,6 +22,7 @@ Set-StrictMode -Version Latest
 $script:SidCache        = @{}       # SID (upper) -> identity object
 $script:TokenCache      = @{}       # provider -> @{ Token; ExpiresOn }
 $script:GroupSidFilterSupported = $null   # $null = unknown, $true/$false after first try
+$script:UserSidFilterSupported  = $null   # $null = unknown, $true/$false after first try
 $script:GraphBaseUri    = 'https://graph.microsoft.com'
 
 $script:AppliesToMap = [ordered]@{
@@ -238,11 +239,13 @@ function Get-EntraAceInheritance {
     param([Parameter(Mandatory)][System.Security.AccessControl.GenericAce]$Ace)
     $inh  = [System.Security.AccessControl.InheritanceFlags]::None
     $prop = [System.Security.AccessControl.PropagationFlags]::None
-    $f = $Ace.AceFlags
-    if ($f -band [System.Security.AccessControl.AceFlags]::ObjectInherit)      { $inh  = $inh  -bor [System.Security.AccessControl.InheritanceFlags]::ObjectInherit }
-    if ($f -band [System.Security.AccessControl.AceFlags]::ContainerInherit)   { $inh  = $inh  -bor [System.Security.AccessControl.InheritanceFlags]::ContainerInherit }
-    if ($f -band [System.Security.AccessControl.AceFlags]::InheritOnly)        { $prop = $prop -bor [System.Security.AccessControl.PropagationFlags]::InheritOnly }
-    if ($f -band [System.Security.AccessControl.AceFlags]::NoPropagateInherit) { $prop = $prop -bor [System.Security.AccessControl.PropagationFlags]::NoPropagateInherit }
+    # AceFlags is a byte enum; -band of two AceFlags values can throw
+    # "Specified cast is not valid" in Windows PowerShell 5.1. Compare as ints.
+    $f = [int]$Ace.AceFlags
+    if ($f -band [int][System.Security.AccessControl.AceFlags]::ObjectInherit)      { $inh  = $inh  -bor [System.Security.AccessControl.InheritanceFlags]::ObjectInherit }
+    if ($f -band [int][System.Security.AccessControl.AceFlags]::ContainerInherit)   { $inh  = $inh  -bor [System.Security.AccessControl.InheritanceFlags]::ContainerInherit }
+    if ($f -band [int][System.Security.AccessControl.AceFlags]::InheritOnly)        { $prop = $prop -bor [System.Security.AccessControl.PropagationFlags]::InheritOnly }
+    if ($f -band [int][System.Security.AccessControl.AceFlags]::NoPropagateInherit) { $prop = $prop -bor [System.Security.AccessControl.PropagationFlags]::NoPropagateInherit }
     return @{ InheritanceFlags = $inh; PropagationFlags = $prop }
 }
 
@@ -273,11 +276,12 @@ function Get-EntraSddlWithAce {
         throw "The existing DACL is not in canonical order, so .NET refuses to modify it. Fix the order first (open Security in File Explorer and accept the reorder prompt, or rebuild the ACL with icacls), then retry."
     }
     $qual = if ($Type -eq 'Allow') { [System.Security.AccessControl.AceQualifier]::AccessAllowed } else { [System.Security.AccessControl.AceQualifier]::AccessDenied }
-    $wantFlags = [System.Security.AccessControl.AceFlags]::None
-    if ($inh -band [System.Security.AccessControl.InheritanceFlags]::ObjectInherit)    { $wantFlags = $wantFlags -bor [System.Security.AccessControl.AceFlags]::ObjectInherit }
-    if ($inh -band [System.Security.AccessControl.InheritanceFlags]::ContainerInherit) { $wantFlags = $wantFlags -bor [System.Security.AccessControl.AceFlags]::ContainerInherit }
-    if ($prop -band [System.Security.AccessControl.PropagationFlags]::InheritOnly)      { $wantFlags = $wantFlags -bor [System.Security.AccessControl.AceFlags]::InheritOnly }
-    if ($prop -band [System.Security.AccessControl.PropagationFlags]::NoPropagateInherit) { $wantFlags = $wantFlags -bor [System.Security.AccessControl.AceFlags]::NoPropagateInherit }
+    # Keep AceFlags as ints so -bor / -band / -bnot stay valid in Windows PowerShell 5.1.
+    $wantFlags = [int][System.Security.AccessControl.AceFlags]::None
+    if ($inh -band [System.Security.AccessControl.InheritanceFlags]::ObjectInherit)    { $wantFlags = $wantFlags -bor [int][System.Security.AccessControl.AceFlags]::ObjectInherit }
+    if ($inh -band [System.Security.AccessControl.InheritanceFlags]::ContainerInherit) { $wantFlags = $wantFlags -bor [int][System.Security.AccessControl.AceFlags]::ContainerInherit }
+    if ($prop -band [System.Security.AccessControl.PropagationFlags]::InheritOnly)      { $wantFlags = $wantFlags -bor [int][System.Security.AccessControl.AceFlags]::InheritOnly }
+    if ($prop -band [System.Security.AccessControl.PropagationFlags]::NoPropagateInherit) { $wantFlags = $wantFlags -bor [int][System.Security.AccessControl.AceFlags]::NoPropagateInherit }
 
     $explicitSame = @($dacl | Where-Object {
         $_ -is [System.Security.AccessControl.CommonAce] -and -not $_.IsInherited -and
@@ -285,7 +289,7 @@ function Get-EntraSddlWithAce {
 
     if (-not $Replace) {
         foreach ($a in $explicitSame) {
-            $flags = $a.AceFlags -band (-bnot [System.Security.AccessControl.AceFlags]::Inherited)
+            $flags = [int]$a.AceFlags -band (-bnot [int][System.Security.AccessControl.AceFlags]::Inherited)
             if ($flags -eq $wantFlags -and (($a.AccessMask -band $AccessMask) -eq $AccessMask)) {
                 return @{ Sddl = $Sddl; Changed = $false; Reason = 'An explicit ACE with these rights and inheritance already exists.' }
             }
@@ -375,12 +379,14 @@ function ConvertFrom-EntraSddl {
             'AccessDenied'  { 'Deny' }
             default         { [string]$ace.AceType }
         }
-        $f = $ace.AceFlags
+        # AceFlags is a byte enum; -band of two AceFlags values can throw
+        # "Specified cast is not valid" in Windows PowerShell 5.1. Compare as ints.
+        $f = [int]$ace.AceFlags
         $inh = @(); $prop = @()
-        if ($f -band [System.Security.AccessControl.AceFlags]::ContainerInherit)   { $inh  += 'ContainerInherit' }
-        if ($f -band [System.Security.AccessControl.AceFlags]::ObjectInherit)      { $inh  += 'ObjectInherit' }
-        if ($f -band [System.Security.AccessControl.AceFlags]::NoPropagateInherit) { $prop += 'NoPropagateInherit' }
-        if ($f -band [System.Security.AccessControl.AceFlags]::InheritOnly)        { $prop += 'InheritOnly' }
+        if ($f -band [int][System.Security.AccessControl.AceFlags]::ContainerInherit)   { $inh  += 'ContainerInherit' }
+        if ($f -band [int][System.Security.AccessControl.AceFlags]::ObjectInherit)      { $inh  += 'ObjectInherit' }
+        if ($f -band [int][System.Security.AccessControl.AceFlags]::NoPropagateInherit) { $prop += 'NoPropagateInherit' }
+        if ($f -band [int][System.Security.AccessControl.AceFlags]::InheritOnly)        { $prop += 'InheritOnly' }
         $inhText  = if ($inh)  { $inh -join ', ' }  else { 'None' }
         $propText = if ($prop) { $prop -join ', ' } else { 'None' }
         $obj = [pscustomobject][ordered]@{
@@ -394,7 +400,7 @@ function ConvertFrom-EntraSddl {
             AppliesTo        = (Get-EntraAppliesToName -InheritanceFlags $inhText -PropagationFlags $propText -IsContainer $IsContainer)
             InheritanceFlags = $inhText
             PropagationFlags = $propText
-            IsInherited      = [bool]($f -band [System.Security.AccessControl.AceFlags]::Inherited)
+            IsInherited      = [bool]($f -band [int][System.Security.AccessControl.AceFlags]::Inherited)
             IsEntraCloudSid  = [bool]($sidValue -and (Test-EntraCloudSid -Sid $sidValue))
             AceSddl          = (Get-EntraAceSddl -Ace $ace)
         }
@@ -653,9 +659,19 @@ function Find-EntraObjectBySid {
                 } else { throw }
             }
         }
-        # Users: $filter on securityIdentifier is documented (eq).
-        $r = Invoke-EntraGraphGet -Advanced -RelativeUri ('users?$filter=securityIdentifier eq ''{0}''&$count=true&$select={1}' -f $lit, $userSelect)
-        if ($r.value -and @($r.value).Count -ge 1) { return (ConvertFrom-EntraGraphObject -Object @($r.value)[0] -Type User) }
+        # Users: $filter on securityIdentifier is documented (eq), but Graph may
+        # still return 400. Try it once and fall back if it is rejected.
+        if ($script:UserSidFilterSupported -ne $false) {
+            try {
+                $r = Invoke-EntraGraphGet -Advanced -RelativeUri ('users?$filter=securityIdentifier eq ''{0}''&$count=true&$select={1}' -f $lit, $userSelect)
+                $script:UserSidFilterSupported = $true
+                if ($r.value -and @($r.value).Count -ge 1) { return (ConvertFrom-EntraGraphObject -Object @($r.value)[0] -Type User) }
+            } catch {
+                if ((Get-EntraHttpStatus -ErrorRecord $_) -ne 400) { throw }
+                Write-Verbose "Graph rejected `$filter on user securityIdentifier; using object-ID fallback."
+                $script:UserSidFilterSupported = $false
+            }
+        }
 
         # Fallback (display only): derive the object ID from the cloud SID, fetch it, and
         # trust it only if Graph's securityIdentifier matches exactly.
@@ -663,6 +679,7 @@ function Find-EntraObjectBySid {
         if ($oid) {
             foreach ($kind in @(@('groups', 'Group', $groupSelect), @('users', 'User', $userSelect))) {
                 if ($kind[1] -eq 'Group' -and $script:GroupSidFilterSupported -eq $true) { continue }
+                if ($kind[1] -eq 'User'  -and $script:UserSidFilterSupported  -eq $true) { continue }
                 try {
                     $o = Invoke-EntraGraphGet -RelativeUri ('{0}/{1}?$select={2}' -f $kind[0], $oid, $kind[2])
                     if ($o -and $o.securityIdentifier -eq $Sid) { return (ConvertFrom-EntraGraphObject -Object $o -Type $kind[1] -Source 'Graph (object ID)') }

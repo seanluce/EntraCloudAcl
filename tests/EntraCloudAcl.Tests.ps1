@@ -313,6 +313,7 @@ Describe 'Graph name resolution (Graph mocked)' -Tag 'WindowsApi' {
         InModuleScope EntraCloudAcl {
             $script:SidCache = @{}
             $script:GroupSidFilterSupported = $null
+            $script:UserSidFilterSupported = $null
         }
     }
     It 'resolves a group by securityIdentifier filter and caches it' {
@@ -357,6 +358,26 @@ Describe 'Graph name resolution (Graph mocked)' -Tag 'WindowsApi' {
             $r.DisplayName | Should -Be 'Derived Group'
             $r.Source | Should -Be 'Graph (object ID)'
             $script:GroupSidFilterSupported | Should -BeFalse
+        }
+    }
+    It 'falls back to the object ID when Graph rejects the user filter, and verifies the SID' {
+        InModuleScope EntraCloudAcl {
+            $script:TG = [guid]'0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9'
+            $b = $script:TG.ToByteArray()
+            $script:TSid = 'S-1-12-1-' + ((0, 4, 8, 12 | ForEach-Object { [BitConverter]::ToUInt32($b, $_) }) -join '-')
+            $sid = $script:TSid
+            Mock Invoke-EntraGraphGet {
+                if ($RelativeUri -match '^groups\?') { return [pscustomobject]@{ value = @() } }
+                if ($RelativeUri -match '^users\?')  { throw 'Response status code does not indicate success: BadRequest (Bad Request).' }
+                if ($RelativeUri -like "users/$($script:TG)*") { return [pscustomobject]@{ id = "$($script:TG)"; displayName = 'Derived User'; userPrincipalName = 'user@example.com'; securityIdentifier = $script:TSid } }
+                throw '404 NotFound'
+            }
+            $r = Resolve-EntraCloudSid -Sid $sid
+            $r.DisplayName | Should -Be 'Derived User'
+            $r.Type | Should -Be 'User'
+            $r.UserPrincipalName | Should -Be 'user@example.com'
+            $r.Source | Should -Be 'Graph (object ID)'
+            $script:UserSidFilterSupported | Should -BeFalse
         }
     }
     It 'returns Found = $false for an unknown SID' {
