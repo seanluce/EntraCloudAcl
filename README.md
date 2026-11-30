@@ -8,7 +8,7 @@ Windows can't translate Entra cloud-only SIDs (`S-1-12-1-…`) to names. So File
 
 The method works on any SMB/NTFS path where the file server honors Entra cloud-only SIDs. The primary, tested scenario is **Azure NetApp Files SMB volumes with Microsoft Entra Kerberos**, used from an Entra-joined Windows 11 client.
 
-> **Status: preview (0.1.1).** The ACL logic was unit-tested against the Windows implementation of .NET's security classes. It has **not yet been tested end to end on a Windows client against an Azure NetApp Files volume**. See [Tested on](#tested-on).
+> **Status: preview (0.1.1).** Tested end to end from a Windows 11 client against a real Azure NetApp Files SMB volume with Microsoft Entra Kerberos, including live Microsoft Graph name lookups. Validate in your own environment before production use. See [Tested on](#tested-on).
 
 ## Cmdlets
 
@@ -462,7 +462,8 @@ Results, including "not found", are cached for the PowerShell session. Use `Reso
 
 - **Unit tests (Pester 5, 51 tests):** the ACL logic, cmdlet behavior with mocked file I/O, and Graph lookups with mocked responses. They ran in PowerShell 7.4.6 using the Windows implementation of `System.Security.AccessControl`, under a Windows-compatibility layer on Linux. The platform-neutral subset also passes on PowerShell 7.4 for Linux.
 - **PSScriptAnalyzer:** no findings in the module.
-- **Not yet tested:** Windows PowerShell 5.1, a real Windows client, Azure NetApp Files end to end, and live Microsoft Graph calls. Validate in your environment before production use.
+- **End to end:** a Windows 11 client in PowerShell 7 against a real Azure NetApp Files SMB volume with Microsoft Entra Kerberos, reading and changing ACLs for Entra cloud-only identities, with `-ResolveNames` using live Microsoft Graph lookups (signed in with Az PowerShell).
+- **Not yet verified end to end:** the Windows PowerShell 5.1 fix in 0.1.1, and Graph sign-in through `Connect-MgGraph` or the Azure CLI. Validate in your environment before production use.
 
 ## References
 
